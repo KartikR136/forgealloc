@@ -78,4 +78,24 @@ Median of 5 runs, 1,000,000 ops per thread (ops/sec is total across threads).
 | stl_containers | 8 | 5.58 | 13.36 | 2.39x |
 
 ### Notes
-- <one line per workload on what you observed and why>
+- **small (16–256 B, short-lived):** ForgeAlloc is only slightly ahead of glibc here
+  (about 1.05x at 1 thread, peaking around 1.3x at 4 threads, and about 1.06x at 8). glibc's own
+  per-thread tcache already serves tiny short-lived allocations without locks, so there is little
+  left to win. This is the closest workload.
+- **mixed (16 B–2 KB, random lifetimes):** ForgeAlloc is consistently about 1.6x faster at every
+  thread count (about 93 vs 55 Mops/s at 1 thread, about 430 vs 276 at 8). Size classes with
+  per-class thread-local free lists keep the fast path cheap across a wider size range.
+- **cross_thread (allocate on one thread, free on another):** Throughput drops sharply from 1 to 2
+  threads for both allocators. At 1 thread a block is freed by the thread that allocated it, so
+  there is no real cross-thread traffic, and from 2 threads the benchmark's inbox mutexes and
+  cross-thread frees dominate. ForgeAlloc is about 2–3x faster than glibc at 2–8 threads, because
+  a block freed by another thread joins the freeing thread's cache instead of going back to the
+  owner's arena.
+- **stl_containers (`std::vector` growth + `std::list` nodes):** ForgeAlloc is about 2.4x faster at
+  all thread counts and scales close to linearly (about 3.2 to 13.3 Mops/s from 1 to 8 threads).
+  Many small node allocations are the best case for per-thread size-class caches.
+- **Machine:** <CPU model>, <N> cores / <M> threads, WSL2 Ubuntu. Scaling flattens beyond <N>
+  threads because the extra threads share cores.
+- **Limitations:** spans are never returned to the OS, and a block freed by a different thread
+  stays in that thread's cache until it flushes to the central pool, so memory can be held by
+  threads that no longer need it.
